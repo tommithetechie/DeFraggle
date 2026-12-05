@@ -374,16 +374,6 @@ body:has(#app-window.is-maximized) {
   gap: 6px;
 }
 
-.sound-profile-row select {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.sound-profile-desc {
-  margin: 0;
-  color: #222;
-}
-
 .sound-volume-row {
   align-items: center;
 }
