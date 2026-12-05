@@ -110,7 +110,7 @@ export function formatCount(value) {
   return value.toLocaleString("en-US");
 }
 
-function findRuns(map, value) {
+export function findRuns(map, value) {
   const runs = [];
   let start = -1;
   for (let i = 0; i <= map.length; i += 1) {
@@ -351,23 +351,35 @@ export function createDrive(spec, seed) {
   let used = blocks.reduce((sum, size) => sum + size, 0);
   let guard = 0;
   let serial = reservedPaths.length;
-  while (used < target && guard < target * 4) {
-    guard += 1;
-    const remaining = target - used;
-    const size = pickSize(rand, spec.profile, remaining, totalClusters);
-    if (size < 1) break;
-    let ranges = null;
-    if (size > 1 && rand() < spec.fragmentChance) {
-      for (let attempt = 0; attempt < 5 && !ranges; attempt += 1) {
-        const placed = placeFragmented(drive.map, size, rand);
+  const tryPlace = (sz) => {
+    let placedRanges = null;
+    if (sz > 1 && rand() < spec.fragmentChance) {
+      for (let attempt = 0; attempt < 5 && !placedRanges; attempt += 1) {
+        const placed = placeFragmented(drive.map, sz, rand);
         if (!placed) break;
-        if (mergeRanges(placed).length > 1) ranges = placed;
+        if (mergeRanges(placed).length > 1) placedRanges = placed;
         else {
           for (const range of placed) paint(drive.map, range.start, range.length, 0);
         }
       }
     }
-    if (!ranges) ranges = placeContiguous(drive.map, size, rand, spec.packBias);
+    if (!placedRanges) placedRanges = placeContiguous(drive.map, sz, rand, spec.packBias);
+    return placedRanges;
+  };
+  while (used < target && guard < target * 4) {
+    guard += 1;
+    const remaining = target - used;
+    const size = pickSize(rand, spec.profile, remaining, totalClusters);
+    if (size < 1) break;
+    let ranges = tryPlace(size);
+    if (!ranges) {
+      const freeRuns = findRuns(drive.map, 0);
+      if (!freeRuns.length) break;
+      const maxRun = freeRuns.reduce((best, run) => Math.max(best, run.length), 0);
+      const fallbackSize = Math.min(remaining, maxRun);
+      if (fallbackSize < 1) break;
+      ranges = tryPlace(fallbackSize);
+    }
     if (!ranges) break;
     serial += 1;
     commitFile(drive, makeName(spec, rand, usedNames, serial), true, ranges);
@@ -459,6 +471,99 @@ export function moveCluster(drive, from, to) {
   drive.map[from] = 0;
   removeCluster(file.ranges, from);
   addCluster(file.ranges, to);
+}
+
+function validateFreeClusters(drive, clusters) {
+  if (!Array.isArray(clusters) || clusters.length < 1) {
+    throw new Error("at least one cluster is required");
+  }
+  const seen = new Set();
+  for (const idx of clusters) {
+    if (!Number.isInteger(idx) || idx < 0 || idx >= drive.totalClusters) {
+      throw new Error("cluster index is outside the drive");
+    }
+    if (seen.has(idx)) throw new Error("duplicate cluster in allocation");
+    if (drive.map[idx] !== 0) throw new Error("cluster " + idx + " is already in use");
+    seen.add(idx);
+  }
+}
+
+export function createFile(drive, name, clusters, movable = true) {
+  if (typeof name !== "string" || !name.length) throw new Error("file name is required");
+  const id = drive.files.length + 1;
+  if (id >= PLACEHOLDER) throw new Error("too many files");
+  validateFreeClusters(drive, clusters);
+  const ranges = [];
+  for (const idx of clusters) {
+    drive.map[idx] = id;
+    addCluster(ranges, idx);
+  }
+  const file = { id, name, size: clusters.length, movable: Boolean(movable), ranges };
+  drive.files.push(file);
+  return file;
+}
+
+export function deleteFile(drive, fileId) {
+  const file = drive.files[fileId - 1];
+  if (!file || file.id !== fileId) throw new Error("file does not exist");
+  if (!file.movable) throw new Error("reserved files cannot be deleted");
+  const freed = [];
+  for (const range of file.ranges) {
+    for (let i = 0; i < range.length; i += 1) {
+      const idx = range.start + i;
+      if (drive.map[idx] !== fileId) throw new Error("allocation map mismatch during delete");
+      freed.push(idx);
+    }
+  }
+  for (const idx of freed) drive.map[idx] = 0;
+  const last = drive.files.pop();
+  if (last.id !== fileId) {
+    last.id = fileId;
+    for (const range of last.ranges) {
+      for (let i = 0; i < range.length; i += 1) {
+        drive.map[range.start + i] = fileId;
+      }
+    }
+    drive.files[fileId - 1] = last;
+  }
+  return { id: fileId, name: file.name, size: file.size, clusters: freed };
+}
+
+export function expandFile(drive, fileId, extraClusters) {
+  const file = drive.files[fileId - 1];
+  if (!file || file.id !== fileId) throw new Error("file does not exist");
+  if (!file.movable) throw new Error("reserved files cannot be expanded");
+  validateFreeClusters(drive, extraClusters);
+  for (const idx of extraClusters) {
+    drive.map[idx] = fileId;
+    addCluster(file.ranges, idx);
+  }
+  file.size += extraClusters.length;
+  return { file, clusters: extraClusters.slice() };
+}
+
+export function shrinkFile(drive, fileId, count) {
+  const file = drive.files[fileId - 1];
+  if (!file || file.id !== fileId) throw new Error("file does not exist");
+  if (!file.movable) throw new Error("reserved files cannot be shrunk");
+  if (!Number.isInteger(count) || count < 1 || count >= file.size) {
+    throw new Error("invalid shrink count");
+  }
+  const removed = [];
+  for (let r = file.ranges.length - 1; r >= 0 && removed.length < count; r -= 1) {
+    const range = file.ranges[r];
+    for (let i = range.length - 1; i >= 0 && removed.length < count; i -= 1) {
+      const idx = range.start + i;
+      if (drive.map[idx] !== fileId) throw new Error("allocation map mismatch during shrink");
+      removed.push(idx);
+    }
+  }
+  for (const idx of removed) {
+    drive.map[idx] = 0;
+    removeCluster(file.ranges, idx);
+  }
+  file.size -= removed.length;
+  return { file, clusters: removed };
 }
 
 export function filenameAt(drive, index) {

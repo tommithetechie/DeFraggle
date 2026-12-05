@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
+  <div id="shell">
   <div class="desktop">
     <button type="button" class="desktop-icon" id="launcher" hidden>
       <span class="icon-squares" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
@@ -27,9 +28,14 @@
         </div>
       </div>
       <div class="window-body">
-        <div class="field-row">
+        <div class="field-row top-controls">
           <label for="drive">Drive</label>
           <select id="drive"></select>
+          <label for="mode" class="mode-label">Mode</label>
+          <select id="mode">
+            <option value="endless" selected>Endless</option>
+            <option value="classic">Classic</option>
+          </select>
         </div>
 
         <dl class="stats">
@@ -40,12 +46,15 @@
           <div><dt>Free</dt><dd id="stat-free"></dd></div>
           <div><dt id="frag-label">Fragmentation</dt><dd id="stat-frag"></dd></div>
           <div><dt>Files</dt><dd id="stat-files"></dd></div>
+          <div><dt>Passes</dt><dd id="stat-passes">0</dd></div>
+          <div><dt>Relocated</dt><dd id="stat-relocated">0</dd></div>
         </dl>
 
         <div class="sunken-panel map-wrap" id="map-wrap">
           <canvas id="map" role="img" aria-label="Cluster map" aria-describedby="map-summary"></canvas>
         </div>
-        <p id="map-summary" class="visually-hidden" aria-live="polite"></p>
+        <p id="map-summary" class="visually-hidden"></p>
+        <p id="live-status" class="visually-hidden" aria-live="polite"></p>
 
         <ul class="legend">
           <li><canvas data-kind="contiguous" width="14" height="14" aria-hidden="true"></canvas> Contiguous, solid</li>
@@ -82,6 +91,7 @@
           <button type="button" id="resume-button" disabled>Resume</button>
           <button type="button" id="stop-button" disabled>Stop</button>
           <button type="button" id="reset-button">Reset</button>
+          <button type="button" id="details-button">Details</button>
           <button type="button" id="about-button">About</button>
           <div class="speed-field">
             <label for="speed">Speed</label>
@@ -103,15 +113,16 @@
   </div>
 
   <div class="taskbar">
-    <button type="button" id="task-start" aria-haspopup="true" aria-expanded="false" aria-controls="start-menu">Start</button>
+    <button type="button" id="task-start" aria-expanded="false" aria-controls="start-menu">Start</button>
+    <div class="window start-menu" id="start-menu" hidden>
+      <div class="window-body">
+        <button type="button" id="start-about">About</button>
+        <a href="https://tommi.fun" target="_blank" rel="noopener noreferrer">tommi.fun</a>
+      </div>
+    </div>
     <button type="button" id="task-window" aria-pressed="true">Disk Defragmenter</button>
     <span class="clock" id="task-clock"></span>
   </div>
-  <div class="window start-menu" id="start-menu" hidden>
-    <div class="window-body">
-      <button type="button" id="start-about">About</button>
-      <a href="https://tommi.fun">tommi.fun</a>
-    </div>
   </div>
 
   <div class="modal" id="about-dialog" hidden>
@@ -154,6 +165,30 @@
         <p class="dialog-copy" id="done-body"></p>
         <div class="dialog-buttons">
           <button type="button" class="default" id="done-ok">OK</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal" id="details-dialog" hidden>
+    <div class="window" role="dialog" aria-modal="true" aria-labelledby="details-title">
+      <div class="title-bar">
+        <div class="title-bar-text" id="details-title">Session Details</div>
+      </div>
+      <div class="window-body">
+        <dl class="details-list" id="details-list">
+          <div><dt>Mode</dt><dd id="detail-mode">Endless</dd></div>
+          <div><dt>Active elapsed</dt><dd id="detail-elapsed">00:00:00</dd></div>
+          <div><dt>Completed passes</dt><dd id="detail-passes">0</dd></div>
+          <div><dt>Clusters relocated</dt><dd id="detail-relocated">0</dd></div>
+          <div><dt>Current fragmentation</dt><dd id="detail-frag">0.0%</dd></div>
+          <div><dt>Files created</dt><dd id="detail-created">0</dd></div>
+          <div><dt>Files deleted</dt><dd id="detail-deleted">0</dd></div>
+          <div><dt>Files modified</dt><dd id="detail-modified">0</dd></div>
+          <div><dt>Disk activity events</dt><dd id="detail-events">0</dd></div>
+        </dl>
+        <div class="dialog-buttons">
+          <button type="button" class="default" id="details-ok">OK</button>
         </div>
       </div>
     </div>

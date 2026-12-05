@@ -62,11 +62,12 @@ function relocate(drive, moves) {
       }
       const sources = fileClusters(file);
       if (sources.length !== file.size) throw new Error("file size does not match its ranges");
+      const groupId = moves.length ? moves[moves.length - 1].groupId + 1 : 1;
       for (let k = 0; k < sources.length; k += 1) {
         const from = sources[k];
         const to = dest + k;
         moveCluster(drive, from, to);
-        moves.push({ phase: "relocate", fileId: id, from, to });
+        moves.push({ phase: "relocate", fileId: id, groupId, from, to });
       }
       const landed = file.ranges.length === 1 && file.ranges[0].start === dest && file.ranges[0].length === file.size;
       if (!landed) throw new Error("relocate did not land in one piece");
@@ -76,36 +77,78 @@ function relocate(drive, moves) {
   }
 }
 
-function leftmostShiftable(drive) {
+function leftmostShiftableRange(drive, includeFragmented) {
   let best = null;
   for (const file of drive.files) {
-    if (!file.movable || file.ranges.length !== 1) continue;
-    const start = file.ranges[0].start;
-    if (start === 0 || drive.map[start - 1] !== 0) continue;
-    let gap = 0;
-    for (let i = start - 1; i >= 0 && drive.map[i] === 0; i -= 1) gap += 1;
-    if (!best || start < best.start) best = { file, start, gap };
+    if (!file.movable) continue;
+    if (!includeFragmented && file.ranges.length !== 1) continue;
+    for (const range of file.ranges) {
+      const start = range.start;
+      if (start === 0 || drive.map[start - 1] !== 0) continue;
+      let gap = 0;
+      for (let i = start - 1; i >= 0 && drive.map[i] === 0; i -= 1) gap += 1;
+      if (!best || start < best.start) best = { file, range, start, gap };
+    }
   }
   return best;
 }
 
-function compact(drive, moves) {
-  const limit = drive.files.length + 1;
+function compact(drive, moves, includeFragmented = false) {
+  const limit = includeFragmented ? drive.totalClusters + 1 : drive.files.length + 1;
   for (let pass = 0; pass < limit; pass += 1) {
-    const candidate = leftmostShiftable(drive);
+    const candidate = leftmostShiftableRange(drive, includeFragmented);
     if (!candidate) return;
-    const { file, start, gap } = candidate;
-    const sources = fileClusters(file);
-    for (let k = 0; k < sources.length; k += 1) {
-      const from = sources[k];
+    const { file, range, start, gap } = candidate;
+    const length = range.length;
+    const groupId = moves.length ? moves[moves.length - 1].groupId + 1 : 1;
+    for (let k = 0; k < length; k += 1) {
+      const from = start + k;
       const to = from - gap;
       moveCluster(drive, from, to);
-      moves.push({ phase: "compact", fileId: file.id, from, to });
+      moves.push({ phase: "compact", fileId: file.id, groupId, from, to });
     }
-    const expected = start - gap;
-    const packed = file.ranges.length === 1 && file.ranges[0].start === expected && file.ranges[0].length === file.size;
-    if (!packed) throw new Error("compact did not keep the file in one piece");
+    if (!includeFragmented) {
+      const expected = start - gap;
+      const packed = file.ranges.length === 1 && file.ranges[0].start === expected && file.ranges[0].length === file.size;
+      if (!packed) throw new Error("compact did not keep the file in one piece");
+    }
   }
+}
+
+export function diagnoseDefragOutcome(drive) {
+  const fragmented = drive.files.filter((file) => file.movable && file.ranges.length > 1);
+  if (!fragmented.length) {
+    return { status: "complete", fragmentedFiles: 0, reason: "all-contiguous" };
+  }
+  const regions = [];
+  let regionStart = -1;
+  for (let i = 0; i <= drive.totalClusters; i += 1) {
+    const id = i < drive.totalClusters ? drive.map[i] : 0;
+    const isReserved = i === drive.totalClusters || (id !== 0 && !drive.files[id - 1].movable);
+    if (!isReserved && regionStart < 0) {
+      regionStart = i;
+    } else if (isReserved && regionStart >= 0) {
+      let free = 0;
+      for (let j = regionStart; j < i; j += 1) {
+        if (drive.map[j] === 0) free += 1;
+      }
+      regions.push({ start: regionStart, length: i - regionStart, free });
+      regionStart = -1;
+    }
+  }
+  const maxRegionLength = regions.reduce((best, r) => Math.max(best, r.length), 0);
+  const maxRegionFree = regions.reduce((best, r) => Math.max(best, r.free), 0);
+  const totalFree = regions.reduce((sum, r) => sum + r.free, 0);
+  if (totalFree === 0) {
+    return { status: "layout-constrained", fragmentedFiles: fragmented.length, reason: "no-free-space" };
+  }
+  const allLayoutConstrained = fragmented.every(
+    (file) => file.size > maxRegionLength || file.size > maxRegionFree
+  );
+  if (allLayoutConstrained) {
+    return { status: "layout-constrained", fragmentedFiles: fragmented.length, reason: "insufficient-free-region" };
+  }
+  return { status: "planner-limited", fragmentedFiles: fragmented.length, reason: "planner-limit" };
 }
 
 export function planDefrag(drive) {
@@ -114,13 +157,17 @@ export function planDefrag(drive) {
   const sizes = fileSizeSignature(scratch);
   const moves = [];
   // Compacting can join free clusters into a run that a skipped file now fits.
-  // Repeat until a pass neither relocates nor slides anything.
-  const limit = scratch.files.length * 2 + 2;
+  // When fragmented files block contiguous compaction, slide individual ranges
+  // left to coalesce scattered free holes before trying relocate again.
+  const limit = scratch.files.length * 3 + 4;
   for (let pass = 0; pass < limit; pass += 1) {
     const before = moves.length;
     relocate(scratch, moves);
-    compact(scratch, moves);
-    if (moves.length === before) break;
+    compact(scratch, moves, false);
+    if (moves.length === before) {
+      compact(scratch, moves, true);
+      if (moves.length === before) break;
+    }
   }
   const errors = checkInvariants(scratch);
   if (errors.length) throw new Error(errors.join("; "));

@@ -15,13 +15,17 @@ const sprites = new Map();
 function paintKind(ctx, kind, size) {
   ctx.fillStyle = PALETTE[kind];
   ctx.fillRect(0, 0, size, size);
+  // Suppress decorative patterns below 3px so 1px/2px cells keep their solid base color.
+  if (size < 3) return;
   if (kind === "free") {
+    if (size < 4) return;
     ctx.fillStyle = "#c0c0c0";
     ctx.fillRect(0, 0, size, 1);
     ctx.fillRect(0, 0, 1, size);
     return;
   }
   if (kind === "fragmented") {
+    if (size < 4) return;
     ctx.fillStyle = "#ffd24a";
     for (let y = 0; y < size; y += 1) ctx.fillRect((y * 2) % size, y, 1, 1);
     return;
@@ -61,9 +65,13 @@ function sprite(kind, size) {
 }
 
 export function drawSwatch(canvas, kind) {
-  const size = 14;
-  canvas.width = size;
-  canvas.height = size;
+  const cssSize = 14;
+  const dpr = Math.max(1, Math.round(window.devicePixelRatio || 1));
+  const size = cssSize * dpr;
+  if (canvas.width !== size || canvas.height !== size) {
+    canvas.width = size;
+    canvas.height = size;
+  }
   const ctx = canvas.getContext("2d");
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(sprite(kind, size), 0, 0);

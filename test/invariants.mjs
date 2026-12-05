@@ -9,7 +9,7 @@ import {
   moveCluster,
   reservedSignature,
 } from "../js/disk.js";
-import { applyPlannedMove, planDefrag } from "../js/defrag.js";
+import { applyPlannedMove, diagnoseDefragOutcome, planDefrag } from "../js/defrag.js";
 
 let failed = 0;
 
@@ -69,56 +69,98 @@ for (const seed of [1, 2, 3, 4, 5]) {
 const mean = (values) => values.reduce((sum, value) => sum + value, 0) / values.length;
 assert(mean(fragSamples.C) > mean(fragSamples.E), "C is more fragmented than E (" + mean(fragSamples.C).toFixed(1) + " vs " + mean(fragSamples.E).toFixed(1) + ")");
 
+// 400-drive seed matrix: utilization targets, planner termination, invariants, and idempotency.
 for (const spec of DRIVE_SPECS) {
-  const drive = createDrive(spec, 1);
-  const before = computeStats(drive);
-  const reserved = reservedSignature(drive);
-  const sizes = fileSizeSignature(drive);
-  const other = createDrive(DRIVE_SPECS[0], 99);
-  const otherMap = other.map.slice();
-  const moves = expectNoMutation(drive, spec.letter);
-  const halfway = Math.floor(moves.length / 2);
-  for (let i = 0; i < moves.length; i += 1) {
-    applyPlannedMove(drive, moves[i]);
-    if (i === halfway || i === moves.length - 1 || i % 250 === 0) assertClean(drive, spec.letter + " move " + i);
-  }
-  assert(reservedSignature(drive) === reserved, spec.letter + " reserved clusters moved");
-  assert(fileSizeSignature(drive) === sizes, spec.letter + " file sizes changed");
-  const after = computeStats(drive);
-  assert(after.fragmentation <= before.fragmentation + 1e-9, spec.letter + " fragmentation rose from " + before.fragmentation + " to " + after.fragmentation);
-  assert(after.used === before.used && after.free === before.free, spec.letter + " used space changed");
-  for (let i = 0; i < otherMap.length; i += 1) {
-    if (otherMap[i] !== other.map[i]) {
-      assert(false, "another drive changed during " + spec.letter);
-      break;
+  for (let seed = 1; seed <= 100; seed += 1) {
+    const drive = createDrive(spec, seed);
+    const before = computeStats(drive);
+    const actualUtil = before.used / drive.totalClusters;
+    assert(
+      Math.abs(actualUtil - spec.usedRatio) <= 0.01,
+      spec.letter + " seed " + seed + " utilization " + actualUtil.toFixed(4) + " outside target " + spec.usedRatio
+    );
+    const reserved = reservedSignature(drive);
+    const sizes = fileSizeSignature(drive);
+    const moves = seed === 1 ? expectNoMutation(drive, spec.letter) : planDefrag(drive);
+    if (seed === 1) {
+      const halfway = Math.floor(moves.length / 2);
+      for (let i = 0; i < moves.length; i += 1) {
+        applyPlannedMove(drive, moves[i]);
+        if (i === halfway || i === moves.length - 1 || i % 250 === 0) assertClean(drive, spec.letter + " move " + i);
+      }
+    } else {
+      playback(drive, moves);
+      assertClean(drive, spec.letter + " seed " + seed + " defrag");
+    }
+    assert(reservedSignature(drive) === reserved, spec.letter + " seed " + seed + " reserved clusters moved");
+    assert(fileSizeSignature(drive) === sizes, spec.letter + " seed " + seed + " file sizes changed");
+    const after = computeStats(drive);
+    assert(after.fragmentation <= before.fragmentation + 1e-9, spec.letter + " seed " + seed + " fragmentation rose");
+    assert(after.used === before.used && after.free === before.free, spec.letter + " seed " + seed + " used space changed");
+    assert(after.fragmentedFiles === 0, spec.letter + " seed " + seed + " left fragmented files: " + after.fragmentedFiles);
+    assert(diagnoseDefragOutcome(drive).status === "complete", spec.letter + " seed " + seed + " outcome complete");
+    const rerun = planDefrag(drive);
+    assert(rerun.length === 0, spec.letter + " seed " + seed + " repeated defrag should be a no-op");
+    if (seed === 1) {
+      console.log(
+        spec.letter + " seed 1: " + before.fragmentation.toFixed(1) + "% -> " + after.fragmentation.toFixed(1) +
+        "%  files " + before.fileCount + "  moves " + moves.length + "  clusters " + drive.totalClusters
+      );
     }
   }
-  const largestFree = largestFreeRun(drive.map);
-  for (const file of drive.files) {
-    if (file.movable && file.ranges.length > 1) {
-      assert(file.size > largestFree, spec.letter + " left " + file.name + " fragmented beside a free run of " + largestFree);
-    }
-    if (file.movable && file.ranges.length === 1 && file.ranges[0].start > 0) {
-      assert(drive.map[file.ranges[0].start - 1] !== 0, spec.letter + " left a hole before " + file.name);
-    }
-  }
-  console.log(
-    spec.letter + " seed 1: " + before.fragmentation.toFixed(1) + "% -> " + after.fragmentation.toFixed(1) +
-    "%  files " + before.fileCount + "  moves " + moves.length + "  clusters " + drive.totalClusters
-  );
 }
 
-for (const spec of DRIVE_SPECS) {
-  for (const seed of [2, 3, 4, 5, 6]) {
-    const drive = createDrive(spec, seed);
-    playback(drive, planDefrag(drive));
-    assertClean(drive, spec.letter + " seed " + seed + " defrag");
-    const room = largestFreeRun(drive.map);
-    for (const file of drive.files) {
-      if (!file.movable || file.ranges.length < 2) continue;
-      assert(file.size > room, spec.letter + " seed " + seed + " could still place " + file.name);
-    }
-  }
+// Regression check for Drive F seeds 1 and 4 (previously left 52.8% and 56.9% fragmented).
+for (const seed of [1, 4]) {
+  const drive = createDrive(DRIVE_SPECS[3], seed);
+  playback(drive, planDefrag(drive));
+  assertClean(drive, "F regression seed " + seed);
+  assert(computeStats(drive).fragmentedFiles === 0, "F seed " + seed + " fully defragmented");
+}
+
+// Error paths: invalid moves fail atomically without corrupting drive invariants.
+const atomicDrive = createDrive(DRIVE_SPECS[0], 1);
+const atomicBefore = atomicDrive.map.slice();
+let threwOccupied = false;
+try {
+  const usedIdx = atomicDrive.files[2].ranges[0].start;
+  const destIdx = atomicDrive.files[3].ranges[0].start;
+  moveCluster(atomicDrive, usedIdx, destIdx);
+} catch (error) {
+  threwOccupied = /in use/.test(error.message);
+}
+assert(threwOccupied, "moving onto an occupied cluster should throw");
+assertClean(atomicDrive, "atomic failure keeps invariants");
+assert(atomicDrive.map.every((val, i) => val === atomicBefore[i]), "atomic failure leaves map unchanged");
+
+let threwEmpty = false;
+try {
+  const emptyIdx = atomicDrive.map.indexOf(0);
+  const otherEmpty = atomicDrive.map.indexOf(0, emptyIdx + 1);
+  moveCluster(atomicDrive, emptyIdx, otherEmpty);
+} catch (error) {
+  threwEmpty = /empty/.test(error.message);
+}
+assert(threwEmpty, "moving an empty cluster should throw");
+
+let threwBounds = false;
+try {
+  moveCluster(atomicDrive, 0, atomicDrive.totalClusters);
+} catch (error) {
+  threwBounds = /outside/.test(error.message);
+}
+assert(threwBounds, "moving outside drive bounds should throw");
+
+// Interrupted playback preserves valid invariants at arbitrary stop points.
+const interruptDrive = createDrive(DRIVE_SPECS[3], 4);
+const interruptMoves = planDefrag(interruptDrive);
+const interruptSizes = fileSizeSignature(interruptDrive);
+for (const frac of [0.1, 0.5, 0.9]) {
+  const copy = cloneDrive(interruptDrive);
+  const stopAt = Math.floor(interruptMoves.length * frac);
+  playback(copy, interruptMoves.slice(0, stopAt));
+  assertClean(copy, "interrupted at " + frac);
+  assert(fileSizeSignature(copy) === interruptSizes, "interrupted sizes preserved at " + frac);
 }
 
 function largestFreeRun(map) {
@@ -152,7 +194,7 @@ assert(packed.map[0] === 1, "reserved cluster stayed");
 const packedLayout = Array.from(packed.map).join(",");
 assert(packedLayout === "1,2,2,2,2,0,0,0,0,0", "packed layout " + packedLayout);
 
-const stuck = buildDrive({
+const incrementalCompact = buildDrive({
   cols: 8,
   rows: 1,
   files: [
@@ -162,13 +204,31 @@ const stuck = buildDrive({
     { name: "C:\\DATA\\C.DAT", clusters: [7] },
   ],
 });
+const incrementalMoves = planDefrag(incrementalCompact);
+playback(incrementalCompact, incrementalMoves);
+assertClean(incrementalCompact, "incremental compact");
+assert(incrementalCompact.files[1].ranges.length === 1, "fragmented file closed internal free gap");
+assert(Array.from(incrementalCompact.map).join(",") === "1,2,2,2,2,3,4,0", "incremental compact layout");
+
+const stuck = buildDrive({
+  cols: 8,
+  rows: 1,
+  files: [
+    { name: "C:\\IO.SYS", movable: false, clusters: [2] },
+    { name: "C:\\MSDOS.SYS", movable: false, clusters: [5] },
+    { name: "C:\\DATA\\A.DAT", clusters: [0, 3, 4] },
+    { name: "C:\\DATA\\B.DAT", clusters: [1] },
+    { name: "C:\\DATA\\C.DAT", clusters: [6] },
+  ],
+});
 const stuckBefore = computeStats(stuck).fragmentation;
 const stuckMoves = planDefrag(stuck);
 playback(stuck, stuckMoves);
 assertClean(stuck, "stuck");
-assert(computeStats(stuck).fragmentation === stuckBefore, "full disk was not pretended into a perfect defrag");
-assert(stuck.files[1].ranges.length > 1, "unsplittable file stayed fragmented");
-assert(fileSizeSignature(stuck).includes("4:"), "file size survived a no-op defrag");
+assert(computeStats(stuck).fragmentation === stuckBefore, "layout-constrained disk was not pretended into a perfect defrag");
+assert(stuck.files[2].ranges.length > 1, "file split across reserved barriers stayed fragmented");
+assert(diagnoseDefragOutcome(stuck).status === "layout-constrained", "layout-constrained diagnosis");
+assert(fileSizeSignature(stuck).includes("3:"), "file size survived a no-op defrag");
 
 const partial = createDrive(DRIVE_SPECS[0], 3);
 const partialReserved = reservedSignature(partial);
@@ -181,7 +241,7 @@ assert(fileSizeSignature(partial) === partialSizes, "pause changed a file size")
 
 let threw = false;
 try {
-  moveCluster(cloneDrive(stuck), 0, 3);
+  moveCluster(cloneDrive(stuck), 2, 7);
 } catch (error) {
   threw = /reserved/.test(error.message);
 }

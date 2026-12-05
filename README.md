@@ -1,29 +1,103 @@
-# DeFraggle
+# DeFraggle 💾
 
-A Windows 98 Disk Defragmenter simulation. The drives, filenames, and clusters exist only in memory. The page never reads or writes a real disk.
+Remember when defragmenting your hard drive meant watching hundreds of colorful little squares rearrange themselves?
 
-The window uses [98.css 0.1.21](https://github.com/jdan/98.css) (MIT), including its pixel font (CC BY-SA 3.0). Notices are in `vendor/98.css/`.
+I wanted to bring that experience back.
+
+DeFraggle is a browser-based recreation of the classic Windows 98 Disk Defragmenter. No installation, no downloads, no actual hard drives. Just a little bit of computing nostalgia.
+
+**[Try DeFraggle in your browser](https://defraggle.vercel.app/)**
+
+## What it does
+
+- Four simulated hard drives with different fragmentation patterns.
+- **Endless mode (default):** Runs continuously until you press Stop or close the window — analyzing, defragmenting, and simulating everyday Windows 98 background computer activity (creating temp files, updating browser cache, saving documents and game data, deleting old files) between passes so the virtual drive genuinely evolves over time.
+- **Classic mode:** Runs a single finite defragmentation pass and displays the completion summary dialog when finished.
+- A virtual filesystem that actually rearranges simulated file clusters and consolidates free space incrementally.
+- Time-based simulation speeds (Slow, Normal, Fast, and Turbo) that run consistently across display refresh rates.
+- Pause, resume, stop, reset, and session details controls.
+- A classic Windows 98-inspired interface with minimize, maximize, and close window behavior.
+
+It's not just a predetermined animation. DeFraggle actually calculates fragmentation, relocates virtual clusters, simulates real allocation changes between passes in Endless mode, and slides file ranges left to consolidate free space. Reserved system clusters never move, so if reserved barriers or disk capacity prevent a contiguous region large enough for a file, it remains fragmented.
+
+Everything happens in your browser's memory. DeFraggle never accesses or modifies your actual filesystem.
+
+## Simulation speed & controls
+
+Defragmentation, analysis, and simulated disk activity run on a single time-based scheduler rather than per-frame counts, so playback feels consistent across 30 Hz, 60 Hz, 120 Hz, and 144 Hz displays:
+
+- **Defragmentation rates:** Slow (`2` moves/sec), Normal (`10` moves/sec), Fast (`60` moves/sec), Turbo (`600` moves/sec).
+- **Analysis rates:** Slow (`180` clusters/sec), Normal (`600` clusters/sec), Fast (`1,800` clusters/sec), Turbo (`6,000` clusters/sec).
+- **Pause & Stop:** Pause freezes the current phase (analysis, defragmentation, or background activity) and active elapsed clock without catch-up bursts on resume. Stop halts cleanly at the current safe operation boundary and reports cumulative session stats.
+- **Browser visibility & Minimize:** Minimizing the simulated Win98 window keeps the simulation running while the browser tab stays visible. Switching to another browser tab automatically suspends the simulation and excludes hidden time from the elapsed clock.
+- **Reduced motion:** When `prefers-reduced-motion: reduce` is active, Canvas repaints are coalesced and transient flashing highlights are suppressed while keeping all four speed settings distinct.
+
+## Built with
+
+- HTML
+- CSS
+- Vanilla JavaScript
+- HTML Canvas
+- [98.css](https://github.com/jdan/98.css)
+
+No frameworks, backend, or build process. Just good old-fashioned web development.
 
 ## Run locally
 
-From the repository root:
+Want to explore the code or host your own copy?
+
+Clone the repository:
+
+```bash
+git clone https://github.com/tommithetechie/DeFraggle.git
+cd DeFraggle
+```
+
+Start a local server using Python:
 
 ```bash
 python3 -m http.server 8080
 ```
 
-Open http://localhost:8080 . A static file URL (`file://`) will not load the modules.
+Open http://localhost:8080 in your browser.
 
-Check the filesystem rules:
+## Testing
+
+Run the virtual filesystem, animation timing, and multi-cycle Endless activity tests with Node.js (no extra dependencies required):
 
 ```bash
-node test/invariants.mjs
+npm run test:unit
+# or directly:
+node test/invariants.mjs && node test/animate.mjs && node test/activity.mjs
 ```
 
-## Deploy
+To run the full suite including Playwright browser smoke tests (Chromium, Firefox, and WebKit), install the development-only dependency once:
 
-Upload this directory as-is. There is no build step. Relative links work at the site root or under a subpath such as `https://tommi.fun/defrag/`.
+```bash
+npm install
+npx playwright install
+npm test
+```
 
-## What the simulation does
+Playwright is strictly a development/CI test dependency and is not part of the static web application.
 
-Four pretend drives stay as they are until you hit Reset. Analyze sweeps the map and reports real fragmentation. Defragment moves clusters into free space, then slides whole files left to gather free space. Reserved clusters never move. If a file cannot fit in one free run, it stays fragmented. Pause, Stop, and Reset leave a consistent map. The drive list is locked while an operation is running.
+## Remaining limitations
+
+- The simplified defragmentation planner consolidates free space within each movable region between reserved clusters; it does not swap fragments across immovable reserved barriers.
+- Automated Playwright checks verify DOM state, focus management, live-region updates, and layout overflow across browsers, but full manual testing with assistive technologies (NVDA/VoiceOver/JAWS) has not been performed.
+
+## Self-hosting
+
+DeFraggle can be hosted on any static web hosting service. No build step is required.
+
+## Credits
+
+The interface uses 98.css 0.1.21 (MIT), including its pixel font (CC BY-SA 3.0). Third-party license notices are included in `vendor/98.css/`.
+
+## About
+
+DeFraggle is a little passion project built out of curiosity, nostalgia, and a love for technology.
+
+Created by [@tommithetechie](https://x.com/tommithetechie).
+
+More experiments and projects at [tommi.fun](https://tommi.fun).

@@ -10,7 +10,14 @@ body {
 }
 
 body {
+  box-sizing: border-box;
+  min-height: 100vh;
+  min-height: 100dvh;
   padding-bottom: 36px;
+}
+
+body:has(#app-window.is-maximized) {
+  padding-bottom: 34px;
 }
 
 .desktop {
@@ -20,6 +27,7 @@ body {
 }
 
 #app-window {
+  box-sizing: border-box;
   width: min(740px, 100%);
   margin: 0 auto;
 }
@@ -29,11 +37,12 @@ body {
   flex-direction: column;
   width: auto;
   height: calc(100vh - 42px);
+  height: calc(100dvh - 42px);
   margin: 0;
 }
 
 .desktop:has(#app-window.is-maximized) {
-  padding: 4px 4px 8px;
+  padding: 4px;
 }
 
 #app-window.is-maximized .window-body {
@@ -46,6 +55,19 @@ body {
 
 #app-window[hidden] {
   display: none;
+}
+
+.top-controls {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.top-controls > * + * {
+  margin-left: 0;
+}
+
+.mode-label {
+  margin-left: 10px;
 }
 
 .stats {
@@ -275,12 +297,34 @@ body {
 }
 
 .modal .window {
+  box-sizing: border-box;
   width: min(420px, 100%);
 }
 
 .dialog-copy {
   margin: 0;
   white-space: pre-line;
+}
+
+.details-list {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 16px;
+  margin: 0;
+}
+
+.details-list div {
+  display: contents;
+}
+
+.details-list dt,
+.details-list dd {
+  margin: 0;
+}
+
+.details-list dd {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 .dialog-buttons {
@@ -303,10 +347,15 @@ body {
   border: 0;
 }
 
+.title-bar-controls button:focus-visible {
+  outline: 1px dotted #000;
+  outline-offset: -3px;
+}
+
 .taskbar button:focus-visible,
 .desktop-icon:focus-visible,
 .start-menu a:focus-visible,
-.dialog-copy a:focus-visible {
+.modal a:focus-visible {
   outline: 1px dotted #000;
   outline-offset: 2px;
 }
