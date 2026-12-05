@@ -6,7 +6,7 @@ I wanted to bring that experience back.
 
 DeFraggle is a browser-based recreation of the classic Windows 98 Disk Defragmenter. No installation, no downloads, no actual hard drives. Just a little bit of computing nostalgia.
 
-**[Try DeFraggle in your browser](https://defraggle.vercel.app/)**
+**[Try DeFraggle in your browser](https://tommi.fun/defraggle/)**
 
 ## What it does
 
