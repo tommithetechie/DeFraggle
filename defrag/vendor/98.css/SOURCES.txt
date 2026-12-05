@@ -1,0 +1,15 @@
+98.css 0.1.21
+https://github.com/jdan/98.css
+https://www.npmjs.com/package/98.css/v/0.1.21
+
+98.css and the files in this folder (except the fonts) are MIT licensed.
+See LICENSE. Copyright 2020 Jordan Scales.
+
+The pixel fonts are Fontstruct faces by “lou”, used by 98.css:
+- MS Sans Serif: https://fontstruct.com/fontstructions/show/1384746
+- MS Sans Serif Bold: https://fontstruct.com/fontstructions/show/1384862
+Both are Creative Commons Attribution-ShareAlike 3.0.
+license.txt and readme.txt from each font archive are in fonts/.
+The .ttf sources are kept beside those notices.
+The .woff and .woff2 files are the copies 98.css loads, next to 98.css
+because the stylesheet refers to them by relative URL.

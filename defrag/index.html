@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="A Windows 98 disk defragmenter simulation. It never touches a real disk.">
+  <title>Disk Defragmenter</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <!-- Visual chrome: 98.css 0.1.21 (MIT) and Fontstruct pixel fonts (CC BY-SA 3.0). See vendor/98.css/. -->
+  <link rel="stylesheet" href="vendor/98.css/98.css">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <div class="desktop">
+    <button type="button" class="desktop-icon" id="launcher" hidden>
+      <span class="icon-squares" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      Disk Defragmenter
+    </button>
+
+    <main class="window" id="app-window" aria-labelledby="app-title">
+      <div class="title-bar">
+        <div class="title-bar-text" id="app-title">Disk Defragmenter</div>
+        <div class="title-bar-controls">
+          <button type="button" aria-label="Minimize" id="min-button"></button>
+          <button type="button" aria-label="Maximize" id="max-button"></button>
+          <button type="button" aria-label="Close" id="close-button"></button>
+        </div>
+      </div>
+      <div class="window-body">
+        <div class="field-row">
+          <label for="drive">Drive</label>
+          <select id="drive"></select>
+        </div>
+
+        <dl class="stats">
+          <div><dt>Filesystem</dt><dd id="stat-fs"></dd></div>
+          <div><dt>Capacity</dt><dd id="stat-capacity"></dd></div>
+          <div><dt>Cluster size</dt><dd id="stat-cluster"></dd></div>
+          <div><dt>Used</dt><dd id="stat-used"></dd></div>
+          <div><dt>Free</dt><dd id="stat-free"></dd></div>
+          <div><dt id="frag-label">Fragmentation</dt><dd id="stat-frag"></dd></div>
+          <div><dt>Files</dt><dd id="stat-files"></dd></div>
+        </dl>
+
+        <div class="sunken-panel map-wrap" id="map-wrap">
+          <canvas id="map" role="img" aria-label="Cluster map" aria-describedby="map-summary"></canvas>
+        </div>
+        <p id="map-summary" class="visually-hidden" aria-live="polite"></p>
+
+        <ul class="legend">
+          <li><canvas data-kind="contiguous" width="14" height="14" aria-hidden="true"></canvas> Contiguous, solid</li>
+          <li><canvas data-kind="fragmented" width="14" height="14" aria-hidden="true"></canvas> Fragmented, striped</li>
+          <li><canvas data-kind="moving" width="14" height="14" aria-hidden="true"></canvas> Moving, barred</li>
+          <li><canvas data-kind="free" width="14" height="14" aria-hidden="true"></canvas> Free, plain</li>
+          <li><canvas data-kind="reserved" width="14" height="14" aria-hidden="true"></canvas> Reserved, crossed</li>
+          <li><canvas data-kind="analyzing" width="14" height="14" aria-hidden="true"></canvas> Analyzing, dotted</li>
+        </ul>
+
+        <div class="meter">
+          <div class="field-row">
+            <span id="progress-label">Progress</span>
+            <span id="progress-readout">0%</span>
+          </div>
+          <div class="progress-indicator" id="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-labelledby="progress-label">
+            <div class="progress-indicator-bar" id="progress-bar"></div>
+          </div>
+        </div>
+
+        <div class="field-row">
+          <label for="elapsed">Elapsed</label>
+          <input id="elapsed" type="text" value="00:00:00" readonly>
+        </div>
+        <div class="field-row file-row">
+          <label for="current-file">Current file</label>
+          <input id="current-file" type="text" value="" readonly spellcheck="false">
+        </div>
+
+        <div class="toolbar">
+          <button type="button" id="analyze-button">Analyze</button>
+          <button type="button" id="defrag-button" class="default">Defragment</button>
+          <button type="button" id="pause-button" disabled>Pause</button>
+          <button type="button" id="resume-button" disabled>Resume</button>
+          <button type="button" id="stop-button" disabled>Stop</button>
+          <button type="button" id="reset-button">Reset</button>
+          <button type="button" id="about-button">About</button>
+          <div class="speed-field">
+            <label for="speed">Speed</label>
+            <select id="speed">
+              <option value="slow">Slow</option>
+              <option value="normal" selected>Normal</option>
+              <option value="fast">Fast</option>
+              <option value="turbo">Turbo</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="status-bar">
+          <p class="status-bar-field" id="status-text">Ready.</p>
+          <p class="status-bar-field sim-flag">Simulation — not a real disk</p>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <div class="taskbar">
+    <button type="button" id="task-start" aria-haspopup="true" aria-expanded="false" aria-controls="start-menu">Start</button>
+    <button type="button" id="task-window" aria-pressed="true">Disk Defragmenter</button>
+    <span class="clock" id="task-clock"></span>
+  </div>
+  <div class="window start-menu" id="start-menu" hidden>
+    <div class="window-body">
+      <button type="button" id="start-about">About</button>
+      <a href="https://tommi.fun">tommi.fun</a>
+    </div>
+  </div>
+
+  <div class="modal" id="about-dialog" hidden>
+    <div class="window" role="dialog" aria-modal="true" aria-labelledby="about-title">
+      <div class="title-bar">
+        <div class="title-bar-text" id="about-title">About Disk Defragmenter</div>
+      </div>
+      <div class="window-body">
+        <p>A nostalgic simulation by @tommithetechie.</p>
+        <p>The drives, filenames, and clusters are invented. This page never scans, reads, or changes files on your computer.</p>
+        <p><a href="https://tommi.fun" target="_blank" rel="noopener noreferrer">tommi.fun</a></p>
+        <div class="dialog-buttons">
+          <button type="button" class="default" id="about-ok">OK</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal" id="analysis-dialog" hidden>
+    <div class="window" role="dialog" aria-modal="true" aria-labelledby="analysis-title">
+      <div class="title-bar">
+        <div class="title-bar-text" id="analysis-title">Analysis Complete</div>
+      </div>
+      <div class="window-body">
+        <p class="dialog-copy" id="analysis-body"></p>
+        <div class="dialog-buttons">
+          <button type="button" class="default" id="analysis-defrag">Defragment</button>
+          <button type="button" id="analysis-close">Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal" id="done-dialog" hidden>
+    <div class="window" role="dialog" aria-modal="true" aria-labelledby="done-title">
+      <div class="title-bar">
+        <div class="title-bar-text" id="done-title">Defragmentation Complete</div>
+      </div>
+      <div class="window-body">
+        <p class="dialog-copy" id="done-body"></p>
+        <div class="dialog-buttons">
+          <button type="button" class="default" id="done-ok">OK</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <noscript>
+    <p>This simulation needs JavaScript. It still does not read your disk.</p>
+  </noscript>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
