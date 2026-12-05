@@ -12,6 +12,7 @@ const MIME = {
   ".svg": "image/svg+xml",
   ".woff": "font/woff",
   ".woff2": "font/woff2",
+  ".mp3": "audio/mpeg",
   ".txt": "text/plain; charset=utf-8",
 };
 
@@ -27,7 +28,31 @@ function startServer() {
         return;
       }
       const ext = path.extname(filePath);
-      res.writeHead(200, { "Content-Type": MIME[ext] || "application/octet-stream" });
+      const contentType = MIME[ext] || "application/octet-stream";
+      const stat = fs.statSync(filePath);
+      const range = req.headers.range;
+      if (range) {
+        const match = /^bytes=(\d+)-(\d*)$/.exec(range);
+        if (match) {
+          const start = Number(match[1]);
+          const end = match[2] ? Math.min(stat.size - 1, Number(match[2])) : stat.size - 1;
+          if (start <= end && start < stat.size) {
+            res.writeHead(206, {
+              "Content-Type": contentType,
+              "Accept-Ranges": "bytes",
+              "Content-Range": `bytes ${start}-${end}/${stat.size}`,
+              "Content-Length": end - start + 1,
+            });
+            fs.createReadStream(filePath, { start, end }).pipe(res);
+            return;
+          }
+        }
+      }
+      res.writeHead(200, {
+        "Content-Type": contentType,
+        "Accept-Ranges": "bytes",
+        "Content-Length": stat.size,
+      });
       fs.createReadStream(filePath).pipe(res);
     });
     server.listen(0, "127.0.0.1", () => {
@@ -245,6 +270,102 @@ async function runSuiteForBrowser(browserName, launcher, baseUrl) {
     await reducedPage.waitForSelector("#analysis-dialog:not([hidden])", { timeout: 10000 });
     await reducedPage.click("#analysis-close");
     await reducedCtx.close();
+
+    // 11. Mechanical Hard Drive Audio (sound.mp3) UI, lifecycle, preview, Endless integration, and cleanup.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const initialAudio = await page.evaluate(() => window.__defraggleAudio.getState());
+    assert(initialAudio.enabled === false, `${browserName}: audio disabled by default`);
+    assert(initialAudio.initialized === false, `${browserName}: no audio decks initialized while disabled`);
+    assert(Math.abs(initialAudio.volume - 0.25) < 0.001, `${browserName}: default volume is 25% (${initialAudio.volume})`);
+    assert(initialAudio.src === "sound.mp3", `${browserName}: audio source is sound.mp3`);
+
+    // Open Sound Properties dialog & test Preview while disabled.
+    await page.click("#sound-button");
+    await page.waitForSelector("#sound-dialog:not([hidden])");
+    assert(await page.evaluate(() => document.querySelector("#shell").inert === true), `${browserName}: shell inert while sound dialog open`);
+    await page.click("#sound-preview");
+    await page.waitForTimeout(150);
+    const previewState = await page.evaluate(() => ({
+      state: window.__defraggleAudio.getState(),
+      metrics: window.__defraggleAudio.getMetrics(),
+    }));
+    assert(previewState.metrics.previewsStarted >= 1, `${browserName}: preview started`);
+    assert(previewState.state.initialized === true || !previewState.state.available, `${browserName}: preview initialized audio decks`);
+
+    // Enable sounds and adjust volume slider.
+    await page.click('label[for="sound-enabled"]');
+    await page.locator("#sound-volume").evaluate((el) => {
+      el.value = "40";
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    assert((await page.locator("#sound-volume-readout").textContent()) === "40%", `${browserName}: volume readout updated to 40%`);
+    await page.keyboard.press("Escape");
+    await page.locator("#sound-dialog").waitFor({ state: "hidden" });
+    assert((await page.evaluate(() => document.activeElement?.id)) === "sound-button", `${browserName}: Escape restored focus to sound-button`);
+
+    // Taskbar mute control.
+    await page.click("#task-mute");
+    assert((await page.locator("#task-mute").getAttribute("aria-pressed")) === "true", `${browserName}: taskbar mute pressed`);
+    assert((await page.evaluate(() => window.__defraggleAudio.getState().muted)) === true, `${browserName}: engine muted`);
+    await page.click("#task-mute");
+    assert((await page.locator("#task-mute").getAttribute("aria-pressed")) === "false", `${browserName}: taskbar mute unpressed`);
+
+    // Run Endless mode with audio enabled across multiple passes + Pause/Resume/Stop/Reset/Close.
+    await page.selectOption("#drive", "E");
+    await page.selectOption("#mode", "endless");
+    await page.selectOption("#speed", "turbo");
+    await page.click("#reset-button");
+    await page.click("#defrag-button");
+    await page.waitForFunction(() => Number((document.querySelector("#stat-passes").textContent || "0").replace(/,/g, "")) >= 2, null, { timeout: 20000 });
+
+    const duringEndless = await page.evaluate(() => ({
+      state: window.__defraggleAudio.getState(),
+      metrics: window.__defraggleAudio.getMetrics(),
+    }));
+    assert(duringEndless.metrics.decksCreated === 2, `${browserName}: exactly 2 looping decks reused (${duringEndless.metrics.decksCreated})`);
+    assert(duringEndless.state.sessionActive === true, `${browserName}: audio session active during Endless`);
+
+    // Pause & Resume with audio.
+    await page.click("#pause-button");
+    assert((await page.evaluate(() => window.__defraggleAudio.getState().sessionPaused)) === true, `${browserName}: audio paused with simulation`);
+    await page.click("#resume-button");
+    assert((await page.evaluate(() => window.__defraggleAudio.getState().sessionPaused)) === false, `${browserName}: audio resumed with simulation`);
+
+    // Simulated hidden-tab suspension & visibility restore.
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await page.waitForTimeout(80);
+    const hiddenAudio = await page.evaluate(() => window.__defraggleAudio.getState());
+    assert(hiddenAudio.hidden === true && hiddenAudio.playing === false, `${browserName}: audio paused when tab hidden`);
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => false });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await page.waitForTimeout(80);
+    assert((await page.evaluate(() => window.__defraggleAudio.getState().hidden)) === false, `${browserName}: audio restored on visible`);
+
+    // Stop fades out and halts playback.
+    await page.click("#stop-button");
+    await page.waitForFunction(() => document.querySelector("#stop-button").disabled);
+    await page.waitForFunction(() => window.__defraggleAudio.getState().playing === false, null, { timeout: 3000 });
+    assert((await page.evaluate(() => window.__defraggleAudio.getState().playing)) === false, `${browserName}: stop halted playback`);
+
+    // Close window stops active session and halts audio cleanly.
+    await page.click("#defrag-button");
+    await page.waitForFunction(() => !document.querySelector("#stop-button").disabled);
+    await page.click("#close-button");
+    await page.waitForFunction(() => window.__defraggleAudio.getState().playing === false, null, { timeout: 3000 });
+    await page.click("#launcher");
+
+    // Disable audio checkbox cleanly resets enabled state.
+    await page.click("#sound-button");
+    await page.waitForSelector("#sound-dialog:not([hidden])");
+    await page.click('label[for="sound-enabled"]');
+    await page.click("#sound-ok");
+    const afterDisable = await page.evaluate(() => window.__defraggleAudio.getState());
+    assert(afterDisable.enabled === false && afterDisable.playing === false, `${browserName}: disabling audio stops playback`);
 
     assert(consoleErrors.length === 0, `${browserName}: console errors (${consoleErrors.join("; ")})`);
     assert(pageErrors.length === 0, `${browserName}: page errors (${pageErrors.join("; ")})`);

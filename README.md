@@ -15,8 +15,9 @@ DeFraggle is a browser-based recreation of the classic Windows 98 Disk Defragmen
 - **Classic mode:** Runs a single finite defragmentation pass and displays the completion summary dialog when finished.
 - A virtual filesystem that actually rearranges simulated file clusters and consolidates free space incrementally.
 - Time-based simulation speeds (Slow, Normal, Fast, and Turbo) that run consistently across display refresh rates.
-- Pause, resume, stop, reset, and session details controls.
-- A classic Windows 98-inspired interface with minimize, maximize, and close window behavior.
+- **Optional mechanical hard drive audio:** Streams `sound.mp3` (a 10-minute mechanical hard drive recording) with smooth dual-deck crossfade auto-looping, smooth fade-in/fade-out, volume and taskbar mute controls, and Preview Sound. Disabled by default.
+- Pause, resume, stop, reset, session details, and Sound Properties controls.
+- A classic Windows 98-inspired interface with minimize, maximize, close, and taskbar mute controls.
 
 It's not just a predetermined animation. DeFraggle actually calculates fragmentation, relocates virtual clusters, simulates real allocation changes between passes in Endless mode, and slides file ranges left to consolidate free space. Reserved system clusters never move, so if reserved barriers or disk capacity prevent a contiguous region large enough for a file, it remains fragmented.
 
@@ -32,12 +33,21 @@ Defragmentation, analysis, and simulated disk activity run on a single time-base
 - **Browser visibility & Minimize:** Minimizing the simulated Win98 window keeps the simulation running while the browser tab stays visible. Switching to another browser tab automatically suspends the simulation and excludes hidden time from the elapsed clock.
 - **Reduced motion:** When `prefers-reduced-motion: reduce` is active, Canvas repaints are coalesced and transient flashing highlights are suppressed while keeping all four speed settings distinct.
 
+## Mechanical hard drive audio (optional)
+
+DeFraggle includes a lightweight, zero-dependency streaming audio player (`js/audio.js`) built on HTML5 Audio that plays `sound.mp3` (10 minutes) with seamless auto-looping during active defragmentation and analysis sessions.
+
+- **Disabled by default:** Uses `preload="none"` so `sound.mp3` is not loaded or played until you enable sound in **Sound Properties** (`Sound` toolbar button or **Start → Sound Properties**) or press **Preview Sound**. Initial volume defaults to a conservative **25%**.
+- **Smooth auto-looping:** Uses two streaming `<audio>` decks with a 2.5-second crossfade near the end of the 10-minute track (plus native `loop` fallback) so Endless mode loops seamlessly for hours without abrupt cuts, clicks, or decoding hundreds of megabytes of PCM audio into memory.
+- **Session & browser lifecycle:** Smoothly fades in on Analyze/Defragment and Resume, fades out on Pause (preserving track position), Stop, Close, Reset (rewinding to `0:00`), or Classic completion; suspends automatically when the browser tab is hidden; and includes a quick-access taskbar **Mute** button.
+
 ## Built with
 
 - HTML
 - CSS
 - Vanilla JavaScript
 - HTML Canvas
+- HTML5 Audio (`sound.mp3`)
 - [98.css](https://github.com/jdan/98.css)
 
 No frameworks, backend, or build process. Just good old-fashioned web development.
@@ -63,12 +73,12 @@ Open http://localhost:8080 in your browser.
 
 ## Testing
 
-Run the virtual filesystem, animation timing, and multi-cycle Endless activity tests with Node.js (no extra dependencies required):
+Run the virtual filesystem, animation timing, multi-cycle Endless activity, and audio lifecycle tests with Node.js (no extra dependencies required):
 
 ```bash
 npm run test:unit
 # or directly:
-node test/invariants.mjs && node test/animate.mjs && node test/activity.mjs
+node test/invariants.mjs && node test/animate.mjs && node test/activity.mjs && node test/audio.mjs
 ```
 
 To run the full suite including Playwright browser smoke tests (Chromium, Firefox, and WebKit), install the development-only dependency once:
@@ -84,7 +94,7 @@ Playwright is strictly a development/CI test dependency and is not part of the s
 ## Remaining limitations
 
 - The simplified defragmentation planner consolidates free space within each movable region between reserved clusters; it does not swap fragments across immovable reserved barriers.
-- Automated Playwright checks verify DOM state, focus management, live-region updates, and layout overflow across browsers, but full manual testing with assistive technologies (NVDA/VoiceOver/JAWS) has not been performed.
+- Automated Playwright checks verify DOM state, focus management, live-region updates, layout overflow, and audio lifecycle/looping state across browsers, but full manual testing with assistive technologies (NVDA/VoiceOver/JAWS) has not been performed.
 
 ## Self-hosting
 

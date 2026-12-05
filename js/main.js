@@ -1,5 +1,6 @@
 import { createActivityGenerator } from "./activity.js";
 import { createLoop } from "./animate.js";
+import { createAudioEngine } from "./audio.js";
 import { applyPlannedMove, diagnoseDefragOutcome, planDefrag } from "./defrag.js";
 import {
   DRIVE_SPECS,
@@ -34,6 +35,8 @@ const launcher = document.querySelector("#launcher");
 const taskWindow = document.querySelector("#task-window");
 const taskStart = document.querySelector("#task-start");
 const startMenu = document.querySelector("#start-menu");
+const taskMute = document.querySelector("#task-mute");
+const taskMuteLabel = document.querySelector("#task-mute-label");
 const taskClock = document.querySelector("#task-clock");
 const maxButton = document.querySelector("#max-button");
 
@@ -45,6 +48,7 @@ const buttons = {
   stop: document.querySelector("#stop-button"),
   reset: document.querySelector("#reset-button"),
   details: document.querySelector("#details-button"),
+  sound: document.querySelector("#sound-button"),
   about: document.querySelector("#about-button"),
 };
 
@@ -53,6 +57,21 @@ const dialogs = {
   analysis: document.querySelector("#analysis-dialog"),
   done: document.querySelector("#done-dialog"),
   details: document.querySelector("#details-dialog"),
+  sound: document.querySelector("#sound-dialog"),
+};
+
+const soundControls = {
+  enabled: document.querySelector("#sound-enabled"),
+  volume: document.querySelector("#sound-volume"),
+  volumeReadout: document.querySelector("#sound-volume-readout"),
+  preview: document.querySelector("#sound-preview"),
+  note: document.querySelector("#sound-note"),
+};
+
+const audio = createAudioEngine();
+globalThis.__defraggleAudio = {
+  getState: () => audio.getState(),
+  getMetrics: () => audio.getMetrics(),
 };
 
 const stats = {
@@ -398,6 +417,7 @@ function finish(result) {
   const letter = activeSession.letter;
   session = null;
   loop.stop();
+  audio.onSessionComplete();
   syncControls();
 
   const drive = drives.get(letter);
@@ -802,18 +822,21 @@ function begin(next) {
     announce(next.type === "analyze" ? "Analysis started for drive " + drive.letter + ":." : "Defragmentation started for drive " + drive.letter + ":.");
   }
   loop.setSpeed(speedSelect.value);
+  audio.onSessionStart();
   loop.start(continuous ? "analyze" : next.type);
 }
 
 function startAnalyze() {
   if (busy()) return;
   closeDialogs({ restoreFocus: false });
+  if (audio.getState().enabled) audio.initFromUserGesture();
   begin({ type: "analyze", letter: currentLetter, continuous: false });
 }
 
 function startDefrag() {
   if (busy()) return;
   closeDialogs({ restoreFocus: false });
+  if (audio.getState().enabled) audio.initFromUserGesture();
   if (currentMode() === "endless") {
     begin({ type: "defrag", letter: currentLetter, continuous: true });
     return;
@@ -857,6 +880,7 @@ function stopSession({ silent = false } = {}) {
   const wasPlanning = planning;
   cancelPlanning();
   if (!session) {
+    audio.onStop();
     if (wasPlanning) {
       setStatus("Stopped. The disk was not changed.");
       syncControls();
@@ -882,6 +906,7 @@ function stopSession({ silent = false } = {}) {
   activeSession.activityBatch = [];
   session = null;
   loop.stop();
+  audio.onStop();
   shownMs = elapsed;
   setValueCached(elapsedInput, "elapsed", formatElapsed(shownMs, { subsecond: shownMs > 0 && shownMs < 10000 }));
   setProgress(finalProgress);
@@ -913,6 +938,7 @@ function resetDrive() {
   closeDialogs({ restoreFocus: false });
   closeStartMenu(false);
   loop.stop();
+  audio.onReset();
   if (session) {
     session.moves = [];
     session.activityBatch = [];
@@ -957,6 +983,9 @@ function openModal(modal, returnFocusTo = document.activeElement) {
 function closeModal(modal, { restoreFocus = true } = {}) {
   if (modal.hidden) return;
   modal.hidden = true;
+  if (modal === dialogs.sound) {
+    audio.cancelPreview();
+  }
   if (!anyModalOpen()) {
     shell.inert = false;
   }
@@ -972,6 +1001,7 @@ function closeDialogs(options) {
   closeModal(dialogs.analysis, options);
   closeModal(dialogs.done, options);
   closeModal(dialogs.details, options);
+  closeModal(dialogs.sound, options);
 }
 
 function openStartMenu() {
@@ -1000,6 +1030,41 @@ function openDetails(event) {
   dialogs.details.hidden = false;
   updateDetailsDialog();
   openModal(dialogs.details, opener);
+}
+
+function syncSoundUI() {
+  const st = audio.getState();
+  soundControls.enabled.checked = st.enabled;
+  const volPct = Math.round(st.volume * 100);
+  soundControls.volume.value = String(volPct);
+  soundControls.volumeReadout.textContent = volPct + "%";
+
+  taskMute.setAttribute("aria-pressed", st.muted ? "true" : "false");
+  const muteAction = st.muted ? "Unmute hard drive sounds" : "Mute hard drive sounds";
+  taskMute.setAttribute("aria-label", muteAction);
+  taskMute.title = muteAction;
+  taskMuteLabel.textContent = st.muted ? "Muted" : "Mute";
+
+  if (!st.available) {
+    soundControls.note.hidden = false;
+    soundControls.note.textContent = "Audio playback is unavailable in this browser. Simulation continues silently.";
+  } else if (st.muted) {
+    soundControls.note.hidden = false;
+    soundControls.note.textContent = "Audio is currently muted from the taskbar.";
+  } else if (volPct === 0) {
+    soundControls.note.hidden = false;
+    soundControls.note.textContent = "Master volume is set to 0%.";
+  } else {
+    soundControls.note.hidden = true;
+    soundControls.note.textContent = "";
+  }
+}
+
+function openSoundDialog(event) {
+  const opener = !startMenu.hidden ? taskStart : (event && event.currentTarget) || document.activeElement;
+  closeStartMenu(false);
+  syncSoundUI();
+  openModal(dialogs.sound, opener);
 }
 
 function openAnalysis(drive, driveStats) {
@@ -1054,6 +1119,7 @@ function closeWindow() {
   closeStartMenu(false);
   closeDialogs({ restoreFocus: false });
   if (busy()) stopSession();
+  audio.onClose();
   setWindowVisible(false, { focusTarget: launcher });
 }
 
@@ -1106,7 +1172,11 @@ motion.addEventListener("change", () => loop.setReduced(motion.matches));
 
 document.addEventListener("visibilitychange", () => {
   loop.setHidden(document.hidden);
+  audio.setHidden(document.hidden);
 });
+
+window.addEventListener("pagehide", () => audio.dispose());
+window.addEventListener("beforeunload", () => audio.dispose());
 
 driveSelect.addEventListener("change", () => {
   if (busy()) {
@@ -1138,6 +1208,7 @@ buttons.pause.addEventListener("click", () => {
   if (!session || session.paused) return;
   session.paused = true;
   loop.pause();
+  audio.onPause();
   shownMs = loop.getElapsed();
   setValueCached(elapsedInput, "elapsed", formatElapsed(shownMs));
   setStatus("Paused.");
@@ -1150,6 +1221,7 @@ buttons.resume.addEventListener("click", () => {
   if (!session || !session.paused) return;
   session.paused = false;
   loop.resume();
+  audio.onResume();
   const drive = currentDrive();
   const phase = session.continuous
     ? session.stage === "defrag"
@@ -1165,10 +1237,30 @@ buttons.resume.addEventListener("click", () => {
 buttons.stop.addEventListener("click", () => stopSession());
 buttons.reset.addEventListener("click", resetDrive);
 buttons.details.addEventListener("click", openDetails);
+buttons.sound.addEventListener("click", openSoundDialog);
 buttons.about.addEventListener("click", openAbout);
 document.querySelector("#start-about").addEventListener("click", openAbout);
+document.querySelector("#start-sound").addEventListener("click", openSoundDialog);
 document.querySelector("#about-ok").addEventListener("click", () => closeModal(dialogs.about));
 document.querySelector("#details-ok").addEventListener("click", () => closeModal(dialogs.details));
+document.querySelector("#sound-ok").addEventListener("click", () => closeModal(dialogs.sound));
+
+soundControls.enabled.addEventListener("change", () => {
+  audio.setEnabled(soundControls.enabled.checked);
+  syncSoundUI();
+});
+soundControls.volume.addEventListener("input", () => {
+  audio.setVolume(Number(soundControls.volume.value) / 100);
+  syncSoundUI();
+});
+soundControls.preview.addEventListener("click", () => {
+  audio.previewSound();
+  syncSoundUI();
+});
+taskMute.addEventListener("click", () => {
+  audio.setMuted(!audio.getState().muted);
+  syncSoundUI();
+});
 document.querySelector("#analysis-close").addEventListener("click", () => closeModal(dialogs.analysis));
 document.querySelector("#analysis-defrag").addEventListener("click", () => {
   closeModal(dialogs.analysis, { restoreFocus: false });
@@ -1202,7 +1294,8 @@ document.addEventListener("focusin", (event) => {
 
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
-  if (!dialogs.about.hidden) closeModal(dialogs.about);
+  if (!dialogs.sound.hidden) closeModal(dialogs.sound);
+  else if (!dialogs.about.hidden) closeModal(dialogs.about);
   else if (!dialogs.details.hidden) closeModal(dialogs.details);
   else if (!dialogs.analysis.hidden) closeModal(dialogs.analysis);
   else if (!dialogs.done.hidden) closeModal(dialogs.done);
@@ -1223,5 +1316,6 @@ new ResizeObserver(() => redraw()).observe(mapWrap);
 tickClock();
 window.setInterval(tickClock, 15000);
 syncControls();
+syncSoundUI();
 setProgress(0);
 updateView(null);
