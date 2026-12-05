@@ -202,8 +202,35 @@ body:has(#app-window.is-maximized) {
   box-shadow: inset 0 2px #fff;
 }
 
-.taskbar .clock {
+.task-tray {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   margin-left: auto;
+}
+
+.tray-mute {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 22px;
+  padding: 2px 6px;
+}
+
+.tray-mute .speaker-slash {
+  display: none;
+}
+
+.tray-mute[aria-pressed="true"] .speaker-waves {
+  display: none;
+}
+
+.tray-mute[aria-pressed="true"] .speaker-slash {
+  display: inline;
+}
+
+.taskbar .clock {
   padding: 3px 8px;
   box-shadow: inset -1px -1px #fff, inset 1px 1px grey;
 }
@@ -335,6 +362,58 @@ body:has(#app-window.is-maximized) {
   margin-top: 12px;
 }
 
+.sound-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sound-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sound-profile-row select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.sound-profile-desc {
+  margin: 0;
+  color: #222;
+}
+
+.sound-volume-row {
+  align-items: center;
+}
+
+.sound-volume-row input[type="range"] {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.sound-volume-readout {
+  min-width: 34px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.sound-note {
+  margin: 0;
+  color: #444;
+}
+
+.sound-actions {
+  justify-content: space-between;
+  margin-top: 4px;
+}
+
+input[type="range"]:focus-visible {
+  outline: 1px dotted #000;
+  outline-offset: 2px;
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -381,12 +460,22 @@ a {
   }
 }
 
+@media (max-width: 420px) {
+  .tray-mute-label {
+    display: none;
+  }
+}
+
 @media (pointer: coarse) {
   .toolbar button,
   .toolbar select,
   .taskbar button,
   .dialog-buttons button {
     min-height: 32px;
+  }
+
+  .tray-mute {
+    min-height: 24px;
   }
 }
 

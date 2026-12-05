@@ -15,8 +15,9 @@ DeFraggle is a browser-based recreation of the classic Windows 98 Disk Defragmen
 - **Classic mode:** Runs a single finite defragmentation pass and displays the completion summary dialog when finished.
 - A virtual filesystem that actually rearranges simulated file clusters and consolidates free space incrementally.
 - Time-based simulation speeds (Slow, Normal, Fast, and Turbo) that run consistently across display refresh rates.
-- Pause, resume, stop, reset, and session details controls.
-- A classic Windows 98-inspired interface with minimize, maximize, and close window behavior.
+- **Optional mechanical hard drive audio:** Procedurally synthesized 1995–2002 IDE hard drive acoustics (spindle motor hum, spin-up/spin-down, head-seeking clicks, read/write chatter, and idle calibration) synchronized with virtual disk activity via the native Web Audio API. Disabled by default.
+- Pause, resume, stop, reset, session details, and Sound Properties controls.
+- A classic Windows 98-inspired interface with minimize, maximize, close, and taskbar mute controls.
 
 It's not just a predetermined animation. DeFraggle actually calculates fragmentation, relocates virtual clusters, simulates real allocation changes between passes in Endless mode, and slides file ranges left to consolidate free space. Reserved system clusters never move, so if reserved barriers or disk capacity prevent a contiguous region large enough for a file, it remains fragmented.
 
@@ -32,12 +33,26 @@ Defragmentation, analysis, and simulated disk activity run on a single time-base
 - **Browser visibility & Minimize:** Minimizing the simulated Win98 window keeps the simulation running while the browser tab stays visible. Switching to another browser tab automatically suspends the simulation and excludes hidden time from the elapsed clock.
 - **Reduced motion:** When `prefers-reduced-motion: reduce` is active, Canvas repaints are coalesced and transient flashing highlights are suppressed while keeping all four speed settings distinct.
 
+## Mechanical hard drive audio (optional)
+
+DeFraggle includes a zero-dependency procedural audio engine (`js/audio.js`) built on the native Web Audio API that recreates the subtle mechanical soundscape of a late-1990s IDE hard drive inside a desktop PC case.
+
+- **Disabled by default:** No `AudioContext` is created until you enable sound in **Sound Properties** (`Sound` toolbar button or **Start → Sound Properties**) or press **Preview Sound**. Initial volume defaults to a conservative **25%**.
+- **Four acoustic profiles:**
+  - **Classic IDE (1998)** *(default)* — 5,400 RPM ball-bearing hum with balanced mechanical clicking and warm chatter.
+  - **Clunky HDD (1995)** — 4,500 RPM heavier motor vibration with deeper, chunkier actuator knocks.
+  - **Performance HDD (2000)** — 7,200 RPM higher rotational tone with quicker, sharper typewriter-like seeks.
+  - **Quiet HDD** — Fluid-dynamic bearing hush with dampened seeks designed for extended Endless sessions.
+- **Individual layer controls & quick mute:** Toggle spindle motor hum, seek/read-write chatter, and spin-up/spin-down independently, test profiles with **Preview Sound**, or silence output immediately using the taskbar **Mute** control.
+- **Synchronized & resource-safe:** Audio reacts to analysis scans, cluster relocation distances, compaction bursts, and Endless background file events; aggregates high-speed Turbo activity into bounded bursts (`maxActiveVoices: 8`); suspends automatically when the browser tab is hidden; and spins down cleanly on Stop, Reset, or Close.
+
 ## Built with
 
 - HTML
 - CSS
 - Vanilla JavaScript
 - HTML Canvas
+- Web Audio API (procedural synthesis, no audio files)
 - [98.css](https://github.com/jdan/98.css)
 
 No frameworks, backend, or build process. Just good old-fashioned web development.
@@ -63,12 +78,12 @@ Open http://localhost:8080 in your browser.
 
 ## Testing
 
-Run the virtual filesystem, animation timing, and multi-cycle Endless activity tests with Node.js (no extra dependencies required):
+Run the virtual filesystem, animation timing, multi-cycle Endless activity, and audio lifecycle tests with Node.js (no extra dependencies required):
 
 ```bash
 npm run test:unit
 # or directly:
-node test/invariants.mjs && node test/animate.mjs && node test/activity.mjs
+node test/invariants.mjs && node test/animate.mjs && node test/activity.mjs && node test/audio.mjs
 ```
 
 To run the full suite including Playwright browser smoke tests (Chromium, Firefox, and WebKit), install the development-only dependency once:
@@ -84,7 +99,7 @@ Playwright is strictly a development/CI test dependency and is not part of the s
 ## Remaining limitations
 
 - The simplified defragmentation planner consolidates free space within each movable region between reserved clusters; it does not swap fragments across immovable reserved barriers.
-- Automated Playwright checks verify DOM state, focus management, live-region updates, and layout overflow across browsers, but full manual testing with assistive technologies (NVDA/VoiceOver/JAWS) has not been performed.
+- Automated Playwright checks verify DOM state, focus management, live-region updates, layout overflow, and Web Audio lifecycle/resource bounds across browsers, but full manual testing with assistive technologies (NVDA/VoiceOver/JAWS) and human subjective listening evaluation of the synthesized hard drive acoustics remain recommended.
 
 ## Self-hosting
 

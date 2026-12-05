@@ -1,5 +1,6 @@
 import { createActivityGenerator } from "./activity.js";
 import { createLoop } from "./animate.js";
+import { AUDIO_DEFAULTS, AUDIO_PROFILES, AUDIO_PROFILE_LIST, createAudioEngine } from "./audio.js";
 import { applyPlannedMove, diagnoseDefragOutcome, planDefrag } from "./defrag.js";
 import {
   DRIVE_SPECS,
@@ -34,6 +35,8 @@ const launcher = document.querySelector("#launcher");
 const taskWindow = document.querySelector("#task-window");
 const taskStart = document.querySelector("#task-start");
 const startMenu = document.querySelector("#start-menu");
+const taskMute = document.querySelector("#task-mute");
+const taskMuteLabel = document.querySelector("#task-mute-label");
 const taskClock = document.querySelector("#task-clock");
 const maxButton = document.querySelector("#max-button");
 
@@ -45,6 +48,7 @@ const buttons = {
   stop: document.querySelector("#stop-button"),
   reset: document.querySelector("#reset-button"),
   details: document.querySelector("#details-button"),
+  sound: document.querySelector("#sound-button"),
   about: document.querySelector("#about-button"),
 };
 
@@ -53,6 +57,26 @@ const dialogs = {
   analysis: document.querySelector("#analysis-dialog"),
   done: document.querySelector("#done-dialog"),
   details: document.querySelector("#details-dialog"),
+  sound: document.querySelector("#sound-dialog"),
+};
+
+const soundControls = {
+  enabled: document.querySelector("#sound-enabled"),
+  profile: document.querySelector("#sound-profile"),
+  profileDesc: document.querySelector("#sound-profile-desc"),
+  volume: document.querySelector("#sound-volume"),
+  volumeReadout: document.querySelector("#sound-volume-readout"),
+  spindle: document.querySelector("#sound-spindle"),
+  seek: document.querySelector("#sound-seek"),
+  spin: document.querySelector("#sound-spin"),
+  preview: document.querySelector("#sound-preview"),
+  note: document.querySelector("#sound-note"),
+};
+
+const audio = createAudioEngine();
+globalThis.__defraggleAudio = {
+  getState: () => audio.getState(),
+  getMetrics: () => audio.getMetrics(),
 };
 
 const stats = {
@@ -398,6 +422,7 @@ function finish(result) {
   const letter = activeSession.letter;
   session = null;
   loop.stop();
+  audio.onSessionComplete({ keepSpinningBrief: !(result && result.error) && type === "analyze" });
   syncControls();
 
   const drive = drives.get(letter);
@@ -471,8 +496,27 @@ function stepEndless(activeSession, drive, budget) {
   if (activeSession.stage === "analyze") {
     const start = activeSession.index;
     const end = Math.min(drive.totalClusters, start + budget);
-    for (let i = start; i < end; i += 1) activeSession.marks[i] = 1;
+    let crossedBoundary = false;
+    let prevId = start > 0 ? drive.map[start - 1] : 0;
+    for (let i = start; i < end; i += 1) {
+      activeSession.marks[i] = 1;
+      const curId = drive.map[i];
+      if (curId !== prevId) {
+        crossedBoundary = true;
+        prevId = curId;
+      }
+    }
     activeSession.index = end;
+    if (end > start) {
+      audio.onActivity({
+        kind: "analyze",
+        count: end - start,
+        speed: speedSelect.value,
+        headPos: end - 1,
+        totalClusters: drive.totalClusters,
+        crossedBoundary,
+      });
+    }
     const ratio = activeSession.index / drive.totalClusters;
     const scannedName = end > start ? filenameAt(drive, end - 1) : "";
 
@@ -514,6 +558,7 @@ function stepEndless(activeSession, drive, budget) {
       activeSession.stage = "idle";
       activeSession.index = 0;
       loop.setMode("idle");
+      audio.onActivity({ kind: "idle" });
       return {
         done: false,
         forcePaint: true,
@@ -541,6 +586,11 @@ function stepEndless(activeSession, drive, budget) {
     let phase = activeSession.moves.length
       ? activeSession.moves[Math.min(activeSession.index, activeSession.moves.length - 1)].phase
       : "relocate";
+    let frameMoves = 0;
+    let maxDist = 0;
+    let totalDist = 0;
+    let groupChanged = false;
+    let lastHead = activeSession.lastHeadPos || 0;
     try {
       for (let i = activeSession.index; i < end; i += 1) {
         const move = activeSession.moves[i];
@@ -552,6 +602,15 @@ function stepEndless(activeSession, drive, budget) {
         activeSession.marks[move.to] = 2;
         movedName = drive.files[move.fileId - 1].name;
         phase = move.phase;
+        frameMoves += 1;
+        const dist = Math.abs(move.to - move.from);
+        totalDist += dist;
+        if (dist > maxDist) maxDist = dist;
+        if (move.groupId !== activeSession.lastGroupId) {
+          groupChanged = true;
+          activeSession.lastGroupId = move.groupId;
+        }
+        lastHead = move.to;
       }
     } catch (error) {
       console.error(error);
@@ -568,6 +627,20 @@ function stepEndless(activeSession, drive, budget) {
       };
     }
 
+    activeSession.lastHeadPos = lastHead;
+    if (frameMoves > 0) {
+      audio.onActivity({
+        kind: phase,
+        count: frameMoves,
+        speed: speedSelect.value,
+        maxDistance: maxDist / drive.totalClusters,
+        avgDistance: (totalDist / frameMoves) / drive.totalClusters,
+        groupChanged,
+        headPos: lastHead,
+        totalClusters: drive.totalClusters,
+      });
+    }
+
     activeSession.lastPhase = phase;
     if (activeSession.index >= activeSession.moves.length) {
       // Release completed move plan immediately for garbage collection.
@@ -576,6 +649,7 @@ function stepEndless(activeSession, drive, budget) {
       activeSession.stage = "pass-pause";
       activeSession.index = 0;
       loop.setMode("idle");
+      audio.onActivity({ kind: "pass-pause" });
       announce("Optimization pass " + sessionStats.passes + " complete.");
       return {
         done: false,
@@ -630,6 +704,10 @@ function stepEndless(activeSession, drive, budget) {
   if (activeSession.stage === "activity") {
     let lastLabel = "Simulating background disk activity...";
     let lastName = "";
+    let created = 0;
+    let deleted = 0;
+    let modified = 0;
+    let lastCluster = activeSession.lastHeadPos || 0;
     const stepsToRun = Math.min(budget, activeSession.activityBatch.length - activeSession.index);
     for (let k = 0; k < stepsToRun; k += 1) {
       const intent = activeSession.activityBatch[activeSession.index];
@@ -637,14 +715,37 @@ function stepEndless(activeSession, drive, budget) {
       const act = activeSession.activityGen.applyStep(drive, intent);
       if (act.ok) {
         sessionStats.activityEvents += 1;
-        if (act.kind === "create") sessionStats.filesCreated += 1;
-        else if (act.kind === "delete") sessionStats.filesDeleted += 1;
-        else if (act.kind === "modify") sessionStats.filesModified += 1;
+        if (act.kind === "create") {
+          sessionStats.filesCreated += 1;
+          created += 1;
+        } else if (act.kind === "delete") {
+          sessionStats.filesDeleted += 1;
+          deleted += 1;
+        } else if (act.kind === "modify") {
+          sessionStats.filesModified += 1;
+          modified += 1;
+        }
         const markVal = act.kind === "delete" ? 1 : 2;
-        for (const idx of act.clusters) activeSession.marks[idx] = markVal;
+        for (const idx of act.clusters) {
+          activeSession.marks[idx] = markVal;
+          lastCluster = idx;
+        }
       }
       lastLabel = act.statusText || lastLabel;
       lastName = act.filename || lastName;
+    }
+
+    activeSession.lastHeadPos = lastCluster;
+    if (created + deleted + modified > 0) {
+      audio.onActivity({
+        kind: "fs-activity",
+        created,
+        deleted,
+        modified,
+        speed: speedSelect.value,
+        headPos: lastCluster,
+        totalClusters: drive.totalClusters,
+      });
     }
 
     if (activeSession.index >= activeSession.activityBatch.length) {
@@ -703,8 +804,27 @@ function step(budget) {
   if (activeSession.type === "analyze") {
     const start = activeSession.index;
     const end = Math.min(drive.totalClusters, start + budget);
-    for (let i = start; i < end; i += 1) activeSession.marks[i] = 1;
+    let crossedBoundary = false;
+    let prevId = start > 0 ? drive.map[start - 1] : 0;
+    for (let i = start; i < end; i += 1) {
+      activeSession.marks[i] = 1;
+      const curId = drive.map[i];
+      if (curId !== prevId) {
+        crossedBoundary = true;
+        prevId = curId;
+      }
+    }
     activeSession.index = end;
+    if (end > start) {
+      audio.onActivity({
+        kind: "analyze",
+        count: end - start,
+        speed: speedSelect.value,
+        headPos: end - 1,
+        totalClusters: drive.totalClusters,
+        crossedBoundary,
+      });
+    }
     const done = activeSession.index >= drive.totalClusters;
     return {
       done,
@@ -720,6 +840,11 @@ function step(budget) {
   let phase = activeSession.moves.length
     ? activeSession.moves[Math.min(activeSession.index, activeSession.moves.length - 1)].phase
     : "relocate";
+  let frameMoves = 0;
+  let maxDist = 0;
+  let totalDist = 0;
+  let groupChanged = false;
+  let lastHead = activeSession.lastHeadPos || 0;
   try {
     for (let i = activeSession.index; i < end; i += 1) {
       const move = activeSession.moves[i];
@@ -731,6 +856,15 @@ function step(budget) {
       activeSession.marks[move.to] = 2;
       movedName = drive.files[move.fileId - 1].name;
       phase = move.phase;
+      frameMoves += 1;
+      const dist = Math.abs(move.to - move.from);
+      totalDist += dist;
+      if (dist > maxDist) maxDist = dist;
+      if (move.groupId !== activeSession.lastGroupId) {
+        groupChanged = true;
+        activeSession.lastGroupId = move.groupId;
+      }
+      lastHead = move.to;
     }
   } catch (error) {
     console.error(error);
@@ -745,6 +879,20 @@ function step(budget) {
       progress: activeSession.moves.length ? activeSession.index / activeSession.moves.length : 0,
       appliedInSession: activeSession.appliedMoves,
     };
+  }
+
+  activeSession.lastHeadPos = lastHead;
+  if (frameMoves > 0) {
+    audio.onActivity({
+      kind: phase,
+      count: frameMoves,
+      speed: speedSelect.value,
+      maxDistance: maxDist / drive.totalClusters,
+      avgDistance: (totalDist / frameMoves) / drive.totalClusters,
+      groupChanged,
+      headPos: lastHead,
+      totalClusters: drive.totalClusters,
+    });
   }
 
   activeSession.lastPhase = phase;
@@ -782,6 +930,8 @@ function begin(next) {
     paused: false,
     appliedMoves: 0,
     lastPhase: next.type === "analyze" || continuous ? "analyze" : "relocate",
+    lastGroupId: -1,
+    lastHeadPos: 0,
   };
   shownMs = 0;
   lastMilestone = 0;
@@ -802,18 +952,21 @@ function begin(next) {
     announce(next.type === "analyze" ? "Analysis started for drive " + drive.letter + ":." : "Defragmentation started for drive " + drive.letter + ":.");
   }
   loop.setSpeed(speedSelect.value);
+  audio.onSessionStart(continuous ? "analyze" : next.type);
   loop.start(continuous ? "analyze" : next.type);
 }
 
 function startAnalyze() {
   if (busy()) return;
   closeDialogs({ restoreFocus: false });
+  if (audio.getState().enabled) audio.initFromUserGesture();
   begin({ type: "analyze", letter: currentLetter, continuous: false });
 }
 
 function startDefrag() {
   if (busy()) return;
   closeDialogs({ restoreFocus: false });
+  if (audio.getState().enabled) audio.initFromUserGesture();
   if (currentMode() === "endless") {
     begin({ type: "defrag", letter: currentLetter, continuous: true });
     return;
@@ -857,6 +1010,7 @@ function stopSession({ silent = false } = {}) {
   const wasPlanning = planning;
   cancelPlanning();
   if (!session) {
+    audio.onStop();
     if (wasPlanning) {
       setStatus("Stopped. The disk was not changed.");
       syncControls();
@@ -882,6 +1036,7 @@ function stopSession({ silent = false } = {}) {
   activeSession.activityBatch = [];
   session = null;
   loop.stop();
+  audio.onStop();
   shownMs = elapsed;
   setValueCached(elapsedInput, "elapsed", formatElapsed(shownMs, { subsecond: shownMs > 0 && shownMs < 10000 }));
   setProgress(finalProgress);
@@ -913,6 +1068,7 @@ function resetDrive() {
   closeDialogs({ restoreFocus: false });
   closeStartMenu(false);
   loop.stop();
+  audio.onReset();
   if (session) {
     session.moves = [];
     session.activityBatch = [];
@@ -957,6 +1113,9 @@ function openModal(modal, returnFocusTo = document.activeElement) {
 function closeModal(modal, { restoreFocus = true } = {}) {
   if (modal.hidden) return;
   modal.hidden = true;
+  if (modal === dialogs.sound) {
+    audio.cancelPreview();
+  }
   if (!anyModalOpen()) {
     shell.inert = false;
   }
@@ -972,6 +1131,7 @@ function closeDialogs(options) {
   closeModal(dialogs.analysis, options);
   closeModal(dialogs.done, options);
   closeModal(dialogs.details, options);
+  closeModal(dialogs.sound, options);
 }
 
 function openStartMenu() {
@@ -1000,6 +1160,47 @@ function openDetails(event) {
   dialogs.details.hidden = false;
   updateDetailsDialog();
   openModal(dialogs.details, opener);
+}
+
+function syncSoundUI() {
+  const st = audio.getState();
+  soundControls.enabled.checked = st.enabled;
+  soundControls.profile.value = st.profile;
+  const profileObj = AUDIO_PROFILES[st.profile];
+  soundControls.profileDesc.textContent = profileObj ? profileObj.description : "";
+  const volPct = Math.round(st.volume * 100);
+  soundControls.volume.value = String(volPct);
+  soundControls.volumeReadout.textContent = volPct + "%";
+  soundControls.spindle.checked = st.spindleEnabled;
+  soundControls.seek.checked = st.seekEnabled;
+  soundControls.spin.checked = st.spinTransitionsEnabled;
+
+  taskMute.setAttribute("aria-pressed", st.muted ? "true" : "false");
+  const muteAction = st.muted ? "Unmute hard drive sounds" : "Mute hard drive sounds";
+  taskMute.setAttribute("aria-label", muteAction);
+  taskMute.title = muteAction;
+  taskMuteLabel.textContent = st.muted ? "Muted" : "Mute";
+
+  if (!st.available) {
+    soundControls.note.hidden = false;
+    soundControls.note.textContent = "Web Audio is unavailable in this browser. Simulation continues silently.";
+  } else if (st.muted) {
+    soundControls.note.hidden = false;
+    soundControls.note.textContent = "Audio is currently muted from the taskbar.";
+  } else if (volPct === 0) {
+    soundControls.note.hidden = false;
+    soundControls.note.textContent = "Master volume is set to 0%.";
+  } else {
+    soundControls.note.hidden = true;
+    soundControls.note.textContent = "";
+  }
+}
+
+function openSoundDialog(event) {
+  const opener = !startMenu.hidden ? taskStart : (event && event.currentTarget) || document.activeElement;
+  closeStartMenu(false);
+  syncSoundUI();
+  openModal(dialogs.sound, opener);
 }
 
 function openAnalysis(drive, driveStats) {
@@ -1054,6 +1255,7 @@ function closeWindow() {
   closeStartMenu(false);
   closeDialogs({ restoreFocus: false });
   if (busy()) stopSession();
+  audio.onClose();
   setWindowVisible(false, { focusTarget: launcher });
 }
 
@@ -1096,6 +1298,14 @@ for (const spec of DRIVE_SPECS) {
   drives.set(spec.letter, createDrive(spec, freshSeed()));
 }
 
+for (const profile of AUDIO_PROFILE_LIST) {
+  const option = document.createElement("option");
+  option.value = profile.id;
+  option.textContent = profile.label;
+  if (profile.id === AUDIO_DEFAULTS.profile) option.selected = true;
+  soundControls.profile.append(option);
+}
+
 for (const swatch of document.querySelectorAll(".legend canvas")) {
   drawSwatch(swatch, swatch.dataset.kind);
 }
@@ -1106,7 +1316,11 @@ motion.addEventListener("change", () => loop.setReduced(motion.matches));
 
 document.addEventListener("visibilitychange", () => {
   loop.setHidden(document.hidden);
+  audio.setHidden(document.hidden);
 });
+
+window.addEventListener("pagehide", () => audio.dispose());
+window.addEventListener("beforeunload", () => audio.dispose());
 
 driveSelect.addEventListener("change", () => {
   if (busy()) {
@@ -1138,6 +1352,7 @@ buttons.pause.addEventListener("click", () => {
   if (!session || session.paused) return;
   session.paused = true;
   loop.pause();
+  audio.onPause();
   shownMs = loop.getElapsed();
   setValueCached(elapsedInput, "elapsed", formatElapsed(shownMs));
   setStatus("Paused.");
@@ -1150,6 +1365,7 @@ buttons.resume.addEventListener("click", () => {
   if (!session || !session.paused) return;
   session.paused = false;
   loop.resume();
+  audio.onResume();
   const drive = currentDrive();
   const phase = session.continuous
     ? session.stage === "defrag"
@@ -1165,10 +1381,46 @@ buttons.resume.addEventListener("click", () => {
 buttons.stop.addEventListener("click", () => stopSession());
 buttons.reset.addEventListener("click", resetDrive);
 buttons.details.addEventListener("click", openDetails);
+buttons.sound.addEventListener("click", openSoundDialog);
 buttons.about.addEventListener("click", openAbout);
 document.querySelector("#start-about").addEventListener("click", openAbout);
+document.querySelector("#start-sound").addEventListener("click", openSoundDialog);
 document.querySelector("#about-ok").addEventListener("click", () => closeModal(dialogs.about));
 document.querySelector("#details-ok").addEventListener("click", () => closeModal(dialogs.details));
+document.querySelector("#sound-ok").addEventListener("click", () => closeModal(dialogs.sound));
+
+soundControls.enabled.addEventListener("change", () => {
+  audio.setEnabled(soundControls.enabled.checked);
+  syncSoundUI();
+});
+soundControls.profile.addEventListener("change", () => {
+  audio.setProfile(soundControls.profile.value);
+  syncSoundUI();
+});
+soundControls.volume.addEventListener("input", () => {
+  audio.setVolume(Number(soundControls.volume.value) / 100);
+  syncSoundUI();
+});
+soundControls.spindle.addEventListener("change", () => {
+  audio.setSpindleEnabled(soundControls.spindle.checked);
+  syncSoundUI();
+});
+soundControls.seek.addEventListener("change", () => {
+  audio.setSeekEnabled(soundControls.seek.checked);
+  syncSoundUI();
+});
+soundControls.spin.addEventListener("change", () => {
+  audio.setSpinTransitionsEnabled(soundControls.spin.checked);
+  syncSoundUI();
+});
+soundControls.preview.addEventListener("click", () => {
+  audio.previewSound();
+  syncSoundUI();
+});
+taskMute.addEventListener("click", () => {
+  audio.setMuted(!audio.getState().muted);
+  syncSoundUI();
+});
 document.querySelector("#analysis-close").addEventListener("click", () => closeModal(dialogs.analysis));
 document.querySelector("#analysis-defrag").addEventListener("click", () => {
   closeModal(dialogs.analysis, { restoreFocus: false });
@@ -1202,7 +1454,8 @@ document.addEventListener("focusin", (event) => {
 
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
-  if (!dialogs.about.hidden) closeModal(dialogs.about);
+  if (!dialogs.sound.hidden) closeModal(dialogs.sound);
+  else if (!dialogs.about.hidden) closeModal(dialogs.about);
   else if (!dialogs.details.hidden) closeModal(dialogs.details);
   else if (!dialogs.analysis.hidden) closeModal(dialogs.analysis);
   else if (!dialogs.done.hidden) closeModal(dialogs.done);
@@ -1223,5 +1476,6 @@ new ResizeObserver(() => redraw()).observe(mapWrap);
 tickClock();
 window.setInterval(tickClock, 15000);
 syncControls();
+syncSoundUI();
 setProgress(0);
 updateView(null);
