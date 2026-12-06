@@ -8,6 +8,8 @@ DeFraggle is a browser-based recreation of the classic Windows 98 Disk Defragmen
 
 **[Try DeFraggle in your browser](https://tommi.fun/defraggle/)**
 
+Built with Grok Build + Grok Bot.
+
 ## What it does
 
 - Four simulated hard drives with different fragmentation patterns.
@@ -49,6 +51,7 @@ DeFraggle includes a lightweight, zero-dependency streaming audio player (`js/au
 - HTML Canvas
 - HTML5 Audio (`sound.mp3`)
 - [98.css](https://github.com/jdan/98.css)
+- Grok Build + Grok Bot
 
 No frameworks, backend, or build process. Just good old-fashioned web development.
 
